@@ -55,6 +55,11 @@ fn build_custom_word_match_keys(word: &str, word_index: usize) -> Vec<CustomWord
     keys
 }
 
+/// Returns the word a `!`-prefixed custom word protects, if it is one.
+pub fn protected_word(word: &str) -> Option<&str> {
+    word.strip_prefix('!')
+}
+
 fn is_supported_fuzzy_key(key: &str) -> bool {
     !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric())
 }
@@ -148,15 +153,28 @@ fn find_best_match<'a>(
 ///
 /// # Returns
 /// The corrected text with custom words applied
+///
+/// Entries prefixed with `!` (e.g. `!cloud`) are protected words: they are
+/// never used as replacements, and a transcribed word matching one is left
+/// untouched. This keeps a sound-alike custom word ("Claude") from rewriting
+/// an ordinary word ("cloud").
 pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -> String {
     if custom_words.is_empty() {
         return text.to_string();
     }
 
+    let protected_keys: Vec<String> = custom_words
+        .iter()
+        .filter_map(|word| protected_word(word))
+        .map(build_match_key)
+        .filter(|key| !key.is_empty())
+        .collect();
+
     // Pre-compute normalized comparison keys to avoid repeated allocations.
     let custom_word_match_keys: Vec<CustomWordMatchKey> = custom_words
         .iter()
         .enumerate()
+        .filter(|(_, word)| protected_word(word).is_none())
         .flat_map(|(index, word)| build_custom_word_match_keys(word, index))
         .collect();
 
@@ -177,6 +195,12 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
             }
 
             let ngram_words = &words[i..i + n];
+            if ngram_words
+                .iter()
+                .any(|word| protected_keys.contains(&build_match_key(word)))
+            {
+                continue;
+            }
             // Do not consume across a punctuation boundary. In
             // "Charge B, che", the comma closes the candidate at "B,".
             if ngram_words[..n.saturating_sub(1)]
@@ -464,6 +488,24 @@ mod tests {
         let custom_words = vec!["hello".to_string(), "world".to_string()];
         let result = apply_custom_words(text, &custom_words, 0.5);
         assert_eq!(result, "hello world");
+    }
+
+    #[test]
+    fn test_apply_custom_words_protected_word() {
+        let custom_words = vec!["Claude".to_string(), "!cloud".to_string()];
+        let result = apply_custom_words(
+            "I worked as a cloud engineer, ask claude",
+            &custom_words,
+            0.18,
+        );
+        assert_eq!(result, "I worked as a cloud engineer, ask Claude");
+    }
+
+    #[test]
+    fn test_apply_custom_words_sound_alike_without_protection() {
+        let custom_words = vec!["Claude".to_string()];
+        let result = apply_custom_words("a cloud engineer", &custom_words, 0.18);
+        assert_eq!(result, "a Claude engineer");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::audio_toolkit::{
-    apply_custom_words, detect_output_language, normalize_transcription_output,
+    apply_custom_words, detect_output_language, normalize_transcription_output, protected_word,
     remove_filler_words, OutputLanguageEvidence,
 };
 use crate::managers::audio::AudioRecordingManager;
@@ -1285,7 +1285,14 @@ impl TranscriptionManager {
                             None
                         } else {
                             Some(RunExtension::Whisper(WhisperRunOptions {
-                                initial_prompt: Some(settings.custom_words.join(", ")),
+                                initial_prompt: Some(
+                                    settings
+                                        .custom_words
+                                        .iter()
+                                        .map(|w| protected_word(w).unwrap_or(w))
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                ),
                                 ..Default::default()
                             }))
                         };
