@@ -10,19 +10,21 @@
 /// context is reliably alive when the review text arrives (a long-hidden
 /// window's web content process gets terminated by macOS). The overlay's
 /// NSPanel is non-activating but key-able, so it accepts typing while the
-/// target application stays active. On non-macOS platforms `request_review`
-/// is a pass-through.
+/// target application stays active. On Linux the overlay is a layer-shell
+/// surface that takes exclusive keyboard focus while reviewing; without layer
+/// shell (X11, or HANDY_NO_GTK_LAYER_SHELL) and on other platforms
+/// `request_review` is a pass-through.
 use log::{debug, error, warn};
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::AppHandle;
 use tokio::sync::oneshot;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use tauri::{Emitter, Manager};
 
 /// How long the review overlay waits for a decision before giving up (no paste).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const REVIEW_TIMEOUT_SECS: u64 = 300;
 
 /// The outcome of a review round-trip.
@@ -50,8 +52,14 @@ struct ReviewShowPayload {
 }
 
 /// Shows the review overlay with `text` and waits for the user's decision.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub async fn request_review(app_handle: &AppHandle, text: String) -> ReviewDecision {
+    #[cfg(target_os = "linux")]
+    if !crate::overlay::review_overlay_supported() {
+        warn!("Review before paste needs a layer-shell overlay (Wayland); pasting as-is");
+        return ReviewDecision::Paste(text);
+    }
+
     let (tx, rx) = oneshot::channel();
     if PENDING_REVIEW
         .lock()
@@ -88,11 +96,15 @@ pub async fn request_review(app_handle: &AppHandle, text: String) -> ReviewDecis
     // for Cancelled; skipped for Preempted (the new session owns the overlay).
     if !matches!(decision, ReviewDecision::Preempted) {
         crate::overlay::resign_review_key(app_handle);
+        // Releasing the keyboard is asynchronous on Wayland: give the
+        // compositor a moment to refocus the target window before the paste.
+        #[cfg(target_os = "linux")]
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
     decision
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub async fn request_review(_app_handle: &AppHandle, text: String) -> ReviewDecision {
     ReviewDecision::Paste(text)
 }

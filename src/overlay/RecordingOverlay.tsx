@@ -26,6 +26,9 @@ type OverlayState =
   | "live_notice"
   | "review";
 
+// The confirm-as-is key is Option on macOS and Alt elsewhere.
+const IS_MAC = navigator.userAgent.includes("Mac");
+
 const isNoticeState = (state: OverlayState) =>
   state === "notice" || state === "live_notice";
 
@@ -454,7 +457,8 @@ const RecordingOverlay: React.FC = () => {
               <kbd>{t("review.keyEnter")}</kbd> {t("review.hintPaste")}
             </span>
             <span>
-              <kbd>{t("review.keyOption")}</kbd> {t("review.hintAsIs")}
+              <kbd>{IS_MAC ? t("review.keyOption") : "Alt"}</kbd>{" "}
+              {t("review.hintAsIs")}
             </span>
             <span>
               <kbd>{t("review.keyEscape")}</kbd> {t("review.hintDismiss")}

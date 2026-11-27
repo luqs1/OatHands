@@ -694,7 +694,43 @@ pub fn show_review_overlay(app_handle: &AppHandle) {
                 Err(e) => log::error!("Review: overlay panel missing: {:?}", e),
             }
         }
+        #[cfg(target_os = "linux")]
+        set_review_keyboard(&handle, true);
     });
+}
+
+/// Whether the overlay can take keyboard input for review on this session.
+#[cfg(target_os = "linux")]
+pub fn review_overlay_supported() -> bool {
+    LAYER_SHELL_ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Grabs (or releases) the keyboard for the layer-shell overlay. Exclusive
+/// mode makes the compositor route keys to the overlay while it's up; the
+/// window is built non-focusable, so focus acceptance is toggled too.
+#[cfg(target_os = "linux")]
+fn set_review_keyboard(app_handle: &AppHandle, grab: bool) {
+    use gtk::prelude::GtkWindowExt;
+    let Some(window) = app_handle.get_webview_window("recording_overlay") else {
+        log::error!("Review: overlay window missing");
+        return;
+    };
+    match window.gtk_window() {
+        Ok(gtk_window) => {
+            gtk_window.set_accept_focus(grab);
+            gtk_window.set_keyboard_mode(if grab {
+                KeyboardMode::Exclusive
+            } else {
+                KeyboardMode::None
+            });
+            if grab {
+                gtk_window.present();
+                // Moves GTK focus into the webview so the textarea gets keys.
+                let _ = window.set_focus();
+            }
+        }
+        Err(e) => log::error!("Review: GTK overlay window unavailable: {e}"),
+    }
 }
 
 /// Returns key status to the previously active application, so a synthetic
@@ -710,7 +746,12 @@ pub fn resign_review_key(app_handle: &AppHandle) {
             }
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app_handle.clone();
+        let _ = app_handle.run_on_main_thread(move || set_review_keyboard(&handle, false));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = app_handle;
 }
 
