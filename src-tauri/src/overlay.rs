@@ -749,7 +749,17 @@ pub fn resign_review_key(app_handle: &AppHandle) {
     #[cfg(target_os = "linux")]
     {
         let handle = app_handle.clone();
-        let _ = app_handle.run_on_main_thread(move || set_review_keyboard(&handle, false));
+        let _ = app_handle.run_on_main_thread(move || {
+            set_review_keyboard(&handle, false);
+            // Dropping keyboard interactivity is not enough: KWin activates a
+            // layer surface when it starts accepting focus but never
+            // deactivates it when it stops, so the paste keystroke would land
+            // in the review textarea. Unmapping the surface is what hands
+            // focus back to the target window.
+            if let Some(window) = handle.get_webview_window("recording_overlay") {
+                let _ = window.hide();
+            }
+        });
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = app_handle;
